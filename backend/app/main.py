@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.upload import router as upload_router
 from app.documents import router as documents_router
+from app.qa import router as qa_router
 
 
 app = FastAPI(
@@ -25,7 +26,7 @@ app.add_middleware(
 
 app.include_router(upload_router)
 app.include_router(documents_router)
-
+app.include_router(qa_router)
 
 @app.get("/")
 def root():
