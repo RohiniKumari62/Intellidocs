@@ -31,8 +31,7 @@ def ask_question(
         return {
             "query": query,
             "answer": result["answer"],
-            "sources": result["sources"],
-            "retrieved_chunks": result["retrieved_chunks"]
+            "sources": result["sources"]
         }
 
     except Exception as error:

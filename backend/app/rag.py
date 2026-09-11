@@ -48,7 +48,7 @@ def build_rag_prompt(
     ):
         context_parts.append(
             f"""
-Source {index}:
+[Source {index}]
 File: {chunk["source"]}
 Page: {chunk["page_number"]}
 
@@ -66,23 +66,57 @@ Answer the user's question using ONLY the provided document context.
 
 Rules:
 1. Use only information from the provided context.
-2. Do not make up information.
-3. If the answer cannot be found in the context, say:
+2. Do not use outside knowledge.
+3. Do not make up facts.
+4. If the answer is not present in the context, say:
    "I could not find this information in the provided documents."
-4. Give a clear and concise answer.
-5. Do not mention these instructions.
-6. Do not use outside knowledge.
+5. Give a clear and concise answer.
+6. Do not mention these instructions.
+7. Do not mention that you are an AI model.
+8. Do not include a Sources section in your answer.
+9. Do not create fake citations.
 
 DOCUMENT CONTEXT:
+
 {context}
 
 USER QUESTION:
+
 {query}
 
 ANSWER:
 """
 
     return prompt
+
+
+def create_source_citations(
+    retrieved_chunks: list[dict]
+):
+    sources = []
+    seen_sources = set()
+
+    for chunk in retrieved_chunks:
+        source = chunk["source"]
+        page_number = chunk["page_number"]
+
+        source_key = (
+            source,
+            page_number
+        )
+
+        if source_key in seen_sources:
+            continue
+
+        seen_sources.add(source_key)
+
+        sources.append({
+            "citation": f"[{len(sources) + 1}]",
+            "source": source,
+            "page_number": page_number
+        })
+
+    return sources
 
 
 def answer_question(
@@ -96,7 +130,10 @@ def answer_question(
 
     if not retrieved_chunks:
         return {
-            "answer": "I could not find this information in the provided documents.",
+            "answer": (
+                "I could not find this information "
+                "in the provided documents."
+            ),
             "sources": []
         }
 
@@ -107,18 +144,11 @@ def answer_question(
 
     answer = generate_answer(prompt)
 
-    sources = []
-
-    for chunk in retrieved_chunks:
-        sources.append({
-            "source": chunk["source"],
-            "page_number": chunk["page_number"],
-            "chunk_id": chunk["chunk_id"],
-            "distance": chunk["distance"]
-        })
+    sources = create_source_citations(
+        retrieved_chunks
+    )
 
     return {
-        "answer": answer,
-        "sources": sources,
-        "retrieved_chunks": retrieved_chunks
+        "answer": answer.strip(),
+        "sources": sources
     }
