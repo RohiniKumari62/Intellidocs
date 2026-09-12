@@ -1,91 +1,105 @@
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi import APIRouter, UploadFile, File, HTTPException
+from fastapi import APIRouter, File, HTTPException, UploadFile
+from sqlalchemy.orm import Session
+
+from app.database import SessionLocal
+from app.models import Document
 
 
 router = APIRouter(
-    prefix="/documents",
-    tags=["Documents"]
+    prefix="/upload",
+    tags=["Upload"]
 )
 
 
-# Get the IntelliDocs project root directory
 BASE_DIR = Path(__file__).resolve().parents[2]
 
-# Store uploaded files in:
-# D:\GEN-AI\IntelliDocs\data\uploads
 UPLOAD_DIR = BASE_DIR / "data" / "uploads"
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 
-ALLOWED_EXTENSIONS = {
-    ".pdf",
-    ".docx",
-    ".txt"
-}
+ALLOWED_EXTENSIONS = {".pdf", ".docx", ".txt"}
+
+MAX_FILE_SIZE = 10 * 1024 * 1024
 
 
-MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB
+@router.post("/")
+async def upload_file(file: UploadFile = File(...)):
 
+    filename = file.filename.strip()
 
-@router.post("/upload")
-async def upload_document(file: UploadFile = File(...)):
-
-    # Check if a file was selected
-    if not file.filename:
+    if not filename:
         raise HTTPException(
             status_code=400,
-            detail="No file selected"
+            detail="Filename cannot be empty"
         )
 
+    extension = Path(filename).suffix.lower()
 
-    # Get file extension
-    file_extension = Path(file.filename).suffix.lower()
-
-
-    # Validate file type
-    if file_extension not in ALLOWED_EXTENSIONS:
+    if extension not in ALLOWED_EXTENSIONS:
         raise HTTPException(
             status_code=400,
-            detail="Only PDF, DOCX, and TXT files are allowed"
+            detail="Only PDF, DOCX, and TXT files are supported"
         )
 
-
-    # Read uploaded file
     file_content = await file.read()
 
-
-    # Validate file size
     if len(file_content) > MAX_FILE_SIZE:
         raise HTTPException(
             status_code=400,
-            detail="File size must be less than 10 MB"
+            detail="File size must be 10 MB or less"
         )
 
+    stored_filename = f"{uuid4().hex}{extension}"
 
-    # Create upload directory if it doesn't exist
-    UPLOAD_DIR.mkdir(
-        parents=True,
-        exist_ok=True
-    )
+    file_path = UPLOAD_DIR / stored_filename
 
+    try:
+        file_path.write_bytes(file_content)
 
-    # Generate unique filename
-    unique_filename = f"{uuid4().hex}{file_extension}"
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to save uploaded file"
+        )
 
+    db: Session = SessionLocal()
 
-    # Create complete file path
-    file_path = UPLOAD_DIR / unique_filename
+    try:
 
+        document = Document(
+            original_filename=filename,
+            stored_filename=stored_filename,
+            file_type=extension,
+            file_size=len(file_content)
+        )
 
-    # Save file
-    file_path.write_bytes(file_content)
+        db.add(document)
+        db.commit()
+        db.refresh(document)
 
+    except Exception:
+
+        db.rollback()
+
+        if file_path.exists():
+            file_path.unlink()
+
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to save document metadata"
+        )
+
+    finally:
+        db.close()
 
     return {
-        "message": "Document uploaded successfully",
-        "original_filename": file.filename,
-        "saved_filename": unique_filename,
-        "file_type": file_extension,
-        "file_size": len(file_content)
+        "message": "File uploaded successfully",
+        "document_id": document.id,
+        "original_filename": document.original_filename,
+        "stored_filename": document.stored_filename,
+        "file_type": document.file_type,
+        "file_size": document.file_size
     }

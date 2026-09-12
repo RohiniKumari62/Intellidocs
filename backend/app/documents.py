@@ -1,6 +1,7 @@
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
 
 from app.extract import extract_text
 from app.chunk import create_text_chunks
@@ -10,6 +11,9 @@ from app.vector_store import (
     search_similar_chunks
 )
 
+from app.database import get_db
+from app.models import Document
+
 
 router = APIRouter(
     prefix="/documents",
@@ -18,15 +22,49 @@ router = APIRouter(
 
 
 BASE_DIR = Path(__file__).resolve().parents[2]
-
 UPLOAD_DIR = BASE_DIR / "data" / "uploads"
 
+
+# ============================================================
+# DAY 9 - LIST DOCUMENTS FROM POSTGRESQL
+# ============================================================
+
+@router.get("/")
+def list_documents(
+    db: Session = Depends(get_db)
+):
+    documents = (
+        db.query(Document)
+        .order_by(Document.uploaded_at.desc())
+        .all()
+    )
+
+    return {
+        "total_documents": len(documents),
+        "documents": [
+            {
+                "id": document.id,
+                "original_filename": document.original_filename,
+                "stored_filename": document.stored_filename,
+                "file_type": document.file_type,
+                "file_size": document.file_size,
+                "uploaded_at": document.uploaded_at
+            }
+            for document in documents
+        ]
+    }
+
+
+# ============================================================
+# SEARCH DOCUMENTS
+# ============================================================
 
 @router.get("/search")
 def search_documents(
     query: str = Query(..., min_length=1),
     top_k: int = Query(3, ge=1, le=10)
 ):
+
     query = query.strip()
 
     if not query:
@@ -36,6 +74,7 @@ def search_documents(
         )
 
     try:
+
         query_embedding = generate_embeddings([query])[0]
 
         results = search_similar_chunks(
@@ -54,6 +93,7 @@ def search_documents(
             metadatas,
             distances
         ):
+
             matches.append({
                 "text": document,
                 "source": metadata.get("source"),
@@ -69,6 +109,7 @@ def search_documents(
         }
 
     except Exception as error:
+
         print(f"Search error: {error}")
 
         raise HTTPException(
@@ -76,6 +117,10 @@ def search_documents(
             detail="Failed to search documents"
         )
 
+
+# ============================================================
+# EXTRACT DOCUMENT TEXT
+# ============================================================
 
 @router.get("/{filename}/extract")
 def extract_document(filename: str):
@@ -114,6 +159,10 @@ def extract_document(filename: str):
         "pages": pages
     }
 
+
+# ============================================================
+# CREATE DOCUMENT CHUNKS
+# ============================================================
 
 @router.get("/{filename}/chunks")
 def chunk_document(filename: str):
@@ -159,6 +208,10 @@ def chunk_document(filename: str):
     }
 
 
+# ============================================================
+# GENERATE DOCUMENT EMBEDDINGS
+# ============================================================
+
 @router.get("/{filename}/embeddings")
 def embed_document(filename: str):
 
@@ -199,6 +252,7 @@ def embed_document(filename: str):
         embeddings = generate_embeddings(texts)
 
     except HTTPException:
+
         raise
 
     except ValueError as error:
@@ -225,9 +279,13 @@ def embed_document(filename: str):
     }
 
 
+# ============================================================
+# INDEX DOCUMENT INTO CHROMADB
+# ============================================================
 
 @router.post("/{filename}/index")
 def index_document(filename: str):
+
     filename = filename.strip()
 
     file_path = UPLOAD_DIR / filename
@@ -239,6 +297,7 @@ def index_document(filename: str):
         )
 
     try:
+
         pages = extract_text(file_path)
 
         chunks = create_text_chunks(
@@ -246,7 +305,10 @@ def index_document(filename: str):
             filename=filename
         )
 
-        texts = [chunk["text"] for chunk in chunks]
+        texts = [
+            chunk["text"]
+            for chunk in chunks
+        ]
 
         if not texts:
             raise HTTPException(
@@ -270,15 +332,18 @@ def index_document(filename: str):
         }
 
     except HTTPException:
+
         raise
 
     except ValueError as error:
+
         raise HTTPException(
             status_code=400,
             detail=str(error)
         )
 
     except Exception as error:
+
         print(f"Indexing error: {error}")
 
         raise HTTPException(
