@@ -1,6 +1,7 @@
 from datetime import datetime
 
 from sqlalchemy import DateTime, Integer, String
+from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -12,6 +13,12 @@ class Document(Base):
     id: Mapped[int] = mapped_column(
         Integer,
         primary_key=True,
+        index=True
+    )
+
+    user_id: Mapped[str | None] = mapped_column(
+        UUID(as_uuid=False),
+        nullable=True,
         index=True
     )
 

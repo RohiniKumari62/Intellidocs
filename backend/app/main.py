@@ -8,7 +8,7 @@ from app.qa import router as qa_router
 
 app = FastAPI(
     title="IntelliDocs API",
-    description="Backend API for the IntelliDocs RAG platform",
+    description="Production-oriented RAG Document Q&A API",
     version="1.0.0"
 )
 
@@ -28,15 +28,10 @@ app.include_router(upload_router)
 app.include_router(documents_router)
 app.include_router(qa_router)
 
-@app.get("/")
-def root():
-    return {
-        "message": "Welcome to IntelliDocs API"
-    }
-
 
 @app.get("/health")
 def health_check():
     return {
-        "status": "ok"
+        "status": "ok",
+        "service": "IntelliDocs API"
     }

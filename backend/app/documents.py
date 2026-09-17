@@ -3,6 +3,9 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
+from app.auth import get_current_user
+from app.database import SessionLocal, get_db
+from app.models import Document
 from app.extract import extract_text
 from app.chunk import create_text_chunks
 from app.embeddings import generate_embeddings
@@ -10,9 +13,6 @@ from app.vector_store import (
     add_chunks_to_vector_store,
     search_similar_chunks
 )
-
-from app.database import get_db
-from app.models import Document
 
 
 router = APIRouter(
@@ -22,20 +22,63 @@ router = APIRouter(
 
 
 BASE_DIR = Path(__file__).resolve().parents[2]
+
 UPLOAD_DIR = BASE_DIR / "data" / "uploads"
 
 
 # ============================================================
-# DAY 9 - LIST DOCUMENTS FROM POSTGRESQL
+# HELPER - VERIFY DOCUMENT OWNERSHIP
+# ============================================================
+
+def get_user_document(
+    filename: str,
+    user_id: str
+):
+    """
+    Find a document that belongs to the authenticated user.
+    """
+
+    db = SessionLocal()
+
+    try:
+        document = (
+            db.query(Document)
+            .filter(
+                Document.stored_filename == filename,
+                Document.user_id == user_id
+            )
+            .first()
+        )
+
+        return document
+
+    finally:
+        db.close()
+
+
+# ============================================================
+# LIST CURRENT USER'S DOCUMENTS
 # ============================================================
 
 @router.get("/")
 def list_documents(
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user)
 ):
+    """
+    Return only documents belonging to the authenticated user.
+    """
+
+    user_id = str(current_user.id)
+
     documents = (
         db.query(Document)
-        .order_by(Document.uploaded_at.desc())
+        .filter(
+            Document.user_id == user_id
+        )
+        .order_by(
+            Document.uploaded_at.desc()
+        )
         .all()
     )
 
@@ -56,6 +99,24 @@ def list_documents(
 
 
 # ============================================================
+# CURRENT USER INFORMATION
+# ============================================================
+
+@router.get("/me")
+def get_current_user_info(
+    current_user=Depends(get_current_user)
+):
+    """
+    Return information about the authenticated user.
+    """
+
+    return {
+        "user_id": str(current_user.id),
+        "email": current_user.email
+    }
+
+
+# ============================================================
 # SEARCH DOCUMENTS
 # ============================================================
 
@@ -64,6 +125,14 @@ def search_documents(
     query: str = Query(..., min_length=1),
     top_k: int = Query(3, ge=1, le=10)
 ):
+    """
+    Search the ChromaDB vector store.
+
+    NOTE:
+    User-level filtering is not implemented here yet because
+    the existing ChromaDB records do not contain user_id metadata.
+    This will be handled during the vector-store security update.
+    """
 
     query = query.strip()
 
@@ -75,16 +144,29 @@ def search_documents(
 
     try:
 
-        query_embedding = generate_embeddings([query])[0]
+        query_embedding = generate_embeddings(
+            [query]
+        )[0]
 
         results = search_similar_chunks(
             query_embedding=query_embedding,
             top_k=top_k
         )
 
-        documents = results.get("documents", [[]])[0]
-        metadatas = results.get("metadatas", [[]])[0]
-        distances = results.get("distances", [[]])[0]
+        documents = results.get(
+            "documents",
+            [[]]
+        )[0]
+
+        metadatas = results.get(
+            "metadatas",
+            [[]]
+        )[0]
+
+        distances = results.get(
+            "distances",
+            [[]]
+        )[0]
 
         matches = []
 
@@ -110,7 +192,9 @@ def search_documents(
 
     except Exception as error:
 
-        print(f"Search error: {error}")
+        print(
+            f"Search error: {error}"
+        )
 
         raise HTTPException(
             status_code=500,
@@ -123,21 +207,46 @@ def search_documents(
 # ============================================================
 
 @router.get("/{filename}/extract")
-def extract_document(filename: str):
+def extract_document(
+    filename: str,
+    current_user=Depends(get_current_user)
+):
+    """
+    Extract text from a document belonging to the current user.
+    """
 
     filename = filename.strip()
 
-    file_path = UPLOAD_DIR / filename
+    user_id = str(
+        current_user.id
+    )
 
-    if not file_path.exists():
+    document = get_user_document(
+        filename=filename,
+        user_id=user_id
+    )
+
+    if not document:
+
         raise HTTPException(
             status_code=404,
             detail="Document not found"
         )
 
+    file_path = UPLOAD_DIR / filename
+
+    if not file_path.exists():
+
+        raise HTTPException(
+            status_code=404,
+            detail="Document file not found"
+        )
+
     try:
 
-        pages = extract_text(file_path)
+        pages = extract_text(
+            file_path
+        )
 
     except ValueError as error:
 
@@ -146,7 +255,11 @@ def extract_document(filename: str):
             detail=str(error)
         )
 
-    except Exception:
+    except Exception as error:
+
+        print(
+            f"Extraction error: {error}"
+        )
 
         raise HTTPException(
             status_code=500,
@@ -165,21 +278,47 @@ def extract_document(filename: str):
 # ============================================================
 
 @router.get("/{filename}/chunks")
-def chunk_document(filename: str):
+def chunk_document(
+    filename: str,
+    current_user=Depends(get_current_user)
+):
+    """
+    Create text chunks from a document belonging
+    to the current user.
+    """
 
     filename = filename.strip()
 
-    file_path = UPLOAD_DIR / filename
+    user_id = str(
+        current_user.id
+    )
 
-    if not file_path.exists():
+    document = get_user_document(
+        filename=filename,
+        user_id=user_id
+    )
+
+    if not document:
+
         raise HTTPException(
             status_code=404,
             detail="Document not found"
         )
 
+    file_path = UPLOAD_DIR / filename
+
+    if not file_path.exists():
+
+        raise HTTPException(
+            status_code=404,
+            detail="Document file not found"
+        )
+
     try:
 
-        pages = extract_text(file_path)
+        pages = extract_text(
+            file_path
+        )
 
         chunks = create_text_chunks(
             pages=pages,
@@ -193,7 +332,11 @@ def chunk_document(filename: str):
             detail=str(error)
         )
 
-    except Exception:
+    except Exception as error:
+
+        print(
+            f"Chunking error: {error}"
+        )
 
         raise HTTPException(
             status_code=500,
@@ -213,43 +356,76 @@ def chunk_document(filename: str):
 # ============================================================
 
 @router.get("/{filename}/embeddings")
-def embed_document(filename: str):
+def embed_document(
+    filename: str,
+    current_user=Depends(get_current_user)
+):
+    """
+    Generate embeddings for a document belonging
+    to the current user.
+    """
 
     filename = filename.strip()
 
-    file_path = UPLOAD_DIR / filename
+    user_id = str(
+        current_user.id
+    )
 
-    if not file_path.exists():
+    document = get_user_document(
+        filename=filename,
+        user_id=user_id
+    )
+
+    if not document:
+
         raise HTTPException(
             status_code=404,
             detail="Document not found"
         )
 
+    file_path = UPLOAD_DIR / filename
+
+    if not file_path.exists():
+
+        raise HTTPException(
+            status_code=404,
+            detail="Document file not found"
+        )
+
     try:
 
         # Step 1: Extract text
-        pages = extract_text(file_path)
+
+        pages = extract_text(
+            file_path
+        )
 
         # Step 2: Create chunks
+
         chunks = create_text_chunks(
             pages=pages,
             filename=filename
         )
 
-        # Step 3: Get text from chunks
+        # Step 3: Get chunk text
+
         texts = [
             chunk["text"]
             for chunk in chunks
         ]
 
         if not texts:
+
             raise HTTPException(
                 status_code=400,
                 detail="No text found in document"
             )
 
         # Step 4: Generate embeddings
-        embeddings = generate_embeddings(texts)
+
+        embeddings = generate_embeddings(
+            texts
+        )
 
     except HTTPException:
 
@@ -264,7 +440,9 @@ def embed_document(filename: str):
 
     except Exception as error:
 
-        print(f"Embedding error: {error}")
+        print(
+            f"Embedding error: {error}"
+        )
 
         raise HTTPException(
             status_code=500,
@@ -284,26 +462,58 @@ def embed_document(filename: str):
 # ============================================================
 
 @router.post("/{filename}/index")
-def index_document(filename: str):
+def index_document(
+    filename: str,
+    current_user=Depends(get_current_user)
+):
+    """
+    Extract, chunk, embed and index a document
+    belonging to the current user.
+    """
 
     filename = filename.strip()
 
-    file_path = UPLOAD_DIR / filename
+    user_id = str(
+        current_user.id
+    )
 
-    if not file_path.exists():
+    document = get_user_document(
+        filename=filename,
+        user_id=user_id
+    )
+
+    if not document:
+
         raise HTTPException(
             status_code=404,
             detail="Document not found"
         )
 
+    file_path = UPLOAD_DIR / filename
+
+    if not file_path.exists():
+
+        raise HTTPException(
+            status_code=404,
+            detail="Document file not found"
+        )
+
     try:
 
-        pages = extract_text(file_path)
+        # Step 1: Extract text
+
+        pages = extract_text(
+            file_path
+        )
+
+        # Step 2: Create chunks
 
         chunks = create_text_chunks(
             pages=pages,
             filename=filename
         )
+
+        # Step 3: Get chunk text
 
         texts = [
             chunk["text"]
@@ -311,12 +521,19 @@ def index_document(filename: str):
         ]
 
         if not texts:
+
             raise HTTPException(
                 status_code=400,
                 detail="No text found in document"
             )
 
-        embeddings = generate_embeddings(texts)
+        # Step 4: Generate embeddings
+
+        embeddings = generate_embeddings(
+            texts
+        )
+
+        # Step 5: Store vectors
 
         result = add_chunks_to_vector_store(
             chunks=chunks,
@@ -344,7 +561,9 @@ def index_document(filename: str):
 
     except Exception as error:
 
-        print(f"Indexing error: {error}")
+        print(
+            f"Indexing error: {error}"
+        )
 
         raise HTTPException(
             status_code=500,

@@ -1,42 +1,80 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState } from "react";
+
+import { supabase } from "./lib/supabaseClient";
+
+import Auth from "./components/Auth";
+import Dashboard from "./components/Dashboard";
+
 
 function App() {
-  const [backendStatus, setBackendStatus] = useState("Checking...")
 
-  useEffect(() => {
-    fetch("http://127.0.0.1:8000/health")
-      .then((response) => response.json())
-      .then((data) => {
-        setBackendStatus(data.status)
-      })
-      .catch(() => {
-        setBackendStatus("Backend unavailable")
-      })
-  }, [])
+    const [session, setSession] = useState(null);
 
-  return (
-    <div className="min-h-screen bg-gray-100 flex items-center justify-center">
-      <div className="bg-white p-10 rounded-2xl shadow-lg text-center">
-        <h1 className="text-4xl font-bold text-gray-900">
-          IntelliDocs
-        </h1>
+    const [loading, setLoading] = useState(true);
 
-        <p className="mt-4 text-gray-600">
-          Intelligent Document Q&A Platform
-        </p>
 
-        <div className="mt-6">
-          <p className="text-sm text-gray-500">
-            Backend Status
-          </p>
+    useEffect(() => {
 
-          <p className="mt-2 text-xl font-semibold">
-            {backendStatus}
-          </p>
-        </div>
-      </div>
-    </div>
-  )
+        supabase.auth.getSession()
+            .then(({ data }) => {
+
+                setSession(data.session);
+
+                setLoading(false);
+
+            });
+
+
+        const {
+            data: {
+                subscription
+            }
+        } = supabase.auth.onAuthStateChange(
+            (_event, newSession) => {
+
+                setSession(newSession);
+
+            }
+        );
+
+
+        return () => {
+
+            subscription.unsubscribe();
+
+        };
+
+    }, []);
+
+
+    if (loading) {
+
+        return (
+            <div className="min-h-screen flex items-center justify-center bg-slate-50">
+
+                <p className="text-slate-500">
+                    Loading IntelliDocs...
+                </p>
+
+            </div>
+        );
+
+    }
+
+
+    if (!session) {
+
+        return <Auth />;
+
+    }
+
+
+    return (
+        <Dashboard
+            session={session}
+        />
+    );
 }
 
-export default App
+
+export default App;
