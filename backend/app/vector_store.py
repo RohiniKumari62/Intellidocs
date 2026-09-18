@@ -4,71 +4,136 @@ import chromadb
 
 
 BASE_DIR = Path(__file__).resolve().parents[2]
-
 CHROMA_DIR = BASE_DIR / "chroma_db"
 
+COLLECTION_NAME = "intellidocs_documents"
 
-def get_chroma_client():
-    return chromadb.PersistentClient(
-        path=str(CHROMA_DIR)
-    )
+
+client = chromadb.PersistentClient(
+    path=str(CHROMA_DIR)
+)
 
 
 def get_collection():
-    client = get_chroma_client()
-
-    collection = client.get_or_create_collection(
-        name="intellidocs_documents"
+    return client.get_or_create_collection(
+        name=COLLECTION_NAME
     )
 
-    return collection
 
-
-def add_chunks_to_vector_store(
+def add_document_chunks(
     chunks: list[dict],
-    embeddings: list[list[float]]
+    embeddings: list[list[float]],
+    user_id: str,
+    document_id: int,
+    original_filename: str,
+    stored_filename: str,
 ):
     collection = get_collection()
 
-    documents = []
     ids = []
+    documents = []
     metadatas = []
 
-    for chunk in chunks:
-        chunk_id = f"{chunk['source']}_{chunk['chunk_id']}"
+    for chunk, embedding in zip(chunks, embeddings):
+        chunk_id = chunk["chunk_id"]
 
+        record_id = (
+            f"{user_id}:{document_id}:{chunk_id}"
+        )
+
+        metadata = {
+            "user_id": user_id,
+            "document_id": document_id,
+            "source": original_filename,
+            "stored_filename": stored_filename,
+            "chunk_id": chunk_id,
+        }
+
+        page_number = chunk.get("page_number")
+
+        if page_number is not None:
+            metadata["page_number"] = page_number
+
+        ids.append(record_id)
         documents.append(chunk["text"])
+        metadatas.append(metadata)
 
-        ids.append(chunk_id)
-
-        metadatas.append({
-            "source": chunk["source"],
-            "page_number": chunk["page_number"],
-            "chunk_id": chunk["chunk_id"]
-        })
+    if not ids:
+        return 0
 
     collection.upsert(
         ids=ids,
-        documents=documents,
         embeddings=embeddings,
-        metadatas=metadatas
+        documents=documents,
+        metadatas=metadatas,
     )
 
-    return {
-        "collection": collection.name,
-        "chunks_added": len(documents)
-    }
+    return len(ids)
+
+
+def delete_document_chunks(
+    user_id: str,
+    document_id: int,
+):
+    collection = get_collection()
+
+    collection.delete(
+        where={
+            "$and": [
+                {"user_id": user_id},
+                {"document_id": document_id},
+            ]
+        }
+    )
 
 
 def search_similar_chunks(
     query_embedding: list[float],
-    top_k: int = 3
+    user_id: str,
+    top_k: int = 3,
 ):
     collection = get_collection()
 
+    total_records = collection.count()
+
+    if total_records == 0:
+        return {
+            "documents": [[]],
+            "metadatas": [[]],
+            "distances": [[]],
+        }
+
     results = collection.query(
         query_embeddings=[query_embedding],
-        n_results=top_k
+        n_results=min(top_k, total_records),
+        where={
+            "user_id": user_id
+        },
+        include=[
+            "documents",
+            "metadatas",
+            "distances",
+        ],
     )
 
     return results
+
+
+def reset_collection():
+    try:
+        client.delete_collection(
+            name=COLLECTION_NAME
+        )
+        print(
+            f"Deleted ChromaDB collection: {COLLECTION_NAME}"
+        )
+    except Exception:
+        print(
+            f"Collection '{COLLECTION_NAME}' did not exist."
+        )
+
+    get_collection()
+
+    print(
+        f"Created fresh ChromaDB collection: {COLLECTION_NAME}"
+    )

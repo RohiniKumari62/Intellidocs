@@ -5,46 +5,76 @@ from app.llm import generate_answer
 
 def retrieve_context(
     query: str,
-    top_k: int = 3
+    user_id: str,
+    top_k: int = 3,
 ):
-    query_embedding = generate_embeddings([query])[0]
+    query_embedding = generate_embeddings(
+        [query]
+    )[0]
 
     results = search_similar_chunks(
         query_embedding=query_embedding,
-        top_k=top_k
+        user_id=user_id,
+        top_k=top_k,
     )
 
-    documents = results.get("documents", [[]])[0]
-    metadatas = results.get("metadatas", [[]])[0]
-    distances = results.get("distances", [[]])[0]
+    documents = results.get(
+        "documents",
+        [[]]
+    )[0]
+
+    metadatas = results.get(
+        "metadatas",
+        [[]]
+    )[0]
+
+    distances = results.get(
+        "distances",
+        [[]]
+    )[0]
 
     retrieved_chunks = []
 
     for document, metadata, distance in zip(
         documents,
         metadatas,
-        distances
+        distances,
     ):
-        retrieved_chunks.append({
-            "text": document,
-            "source": metadata.get("source"),
-            "page_number": metadata.get("page_number"),
-            "chunk_id": metadata.get("chunk_id"),
-            "distance": distance
-        })
+        retrieved_chunks.append(
+            {
+                "text": document,
+                "source": metadata.get("source"),
+                "stored_filename": metadata.get(
+                    "stored_filename"
+                ),
+                "document_id": metadata.get(
+                    "document_id"
+                ),
+                "user_id": metadata.get(
+                    "user_id"
+                ),
+                "page_number": metadata.get(
+                    "page_number"
+                ),
+                "chunk_id": metadata.get(
+                    "chunk_id"
+                ),
+                "distance": distance,
+            }
+        )
 
     return retrieved_chunks
 
 
 def build_rag_prompt(
     query: str,
-    retrieved_chunks: list[dict]
+    retrieved_chunks: list[dict],
 ):
     context_parts = []
 
     for index, chunk in enumerate(
         retrieved_chunks,
-        start=1
+        start=1,
     ):
         context_parts.append(
             f"""
@@ -91,7 +121,7 @@ ANSWER:
 
 
 def create_source_citations(
-    retrieved_chunks: list[dict]
+    retrieved_chunks: list[dict],
 ):
     sources = []
     seen_sources = set()
@@ -102,7 +132,7 @@ def create_source_citations(
 
         source_key = (
             source,
-            page_number
+            page_number,
         )
 
         if source_key in seen_sources:
@@ -110,36 +140,40 @@ def create_source_citations(
 
         seen_sources.add(source_key)
 
-        sources.append({
-            "citation": f"[{len(sources) + 1}]",
-            "source": source,
-            "page_number": page_number
-        })
+        sources.append(
+            {
+                "citation": f"[{len(sources) + 1}]",
+                "source": source,
+                "page_number": page_number,
+            }
+        )
 
     return sources
 
 
 def answer_question(
     query: str,
-    top_k: int = 3
+    user_id: str,
+    top_k: int = 3,
 ):
     retrieved_chunks = retrieve_context(
         query=query,
-        top_k=top_k
+        user_id=user_id,
+        top_k=top_k,
     )
 
     if not retrieved_chunks:
         return {
             "answer": (
                 "I could not find this information "
-                "in the provided documents."
+                "in your indexed documents."
             ),
-            "sources": []
+            "sources": [],
         }
 
     prompt = build_rag_prompt(
         query=query,
-        retrieved_chunks=retrieved_chunks
+        retrieved_chunks=retrieved_chunks,
     )
 
     answer = generate_answer(prompt)
@@ -150,5 +184,5 @@ def answer_question(
 
     return {
         "answer": answer.strip(),
-        "sources": sources
+        "sources": sources,
     }
