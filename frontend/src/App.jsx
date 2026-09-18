@@ -1,80 +1,52 @@
 import { useEffect, useState } from "react";
-
 import { supabase } from "./lib/supabaseClient";
-
 import Auth from "./components/Auth";
 import Dashboard from "./components/Dashboard";
 
-
 function App() {
+  const [session, setSession] = useState(null);
+  const [loading, setLoading] = useState(true);
 
-    const [session, setSession] = useState(null);
+  useEffect(() => {
+    let mounted = true;
 
-    const [loading, setLoading] = useState(true);
+    const getSession = async () => {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
 
+      if (mounted) {
+        setSession(session);
+        setLoading(false);
+      }
+    };
 
-    useEffect(() => {
+    getSession();
 
-        supabase.auth.getSession()
-            .then(({ data }) => {
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      setSession(session);
+    });
 
-                setSession(data.session);
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
+  }, []);
 
-                setLoading(false);
-
-            });
-
-
-        const {
-            data: {
-                subscription
-            }
-        } = supabase.auth.onAuthStateChange(
-            (_event, newSession) => {
-
-                setSession(newSession);
-
-            }
-        );
-
-
-        return () => {
-
-            subscription.unsubscribe();
-
-        };
-
-    }, []);
-
-
-    if (loading) {
-
-        return (
-            <div className="min-h-screen flex items-center justify-center bg-slate-50">
-
-                <p className="text-slate-500">
-                    Loading IntelliDocs...
-                </p>
-
-            </div>
-        );
-
-    }
-
-
-    if (!session) {
-
-        return <Auth />;
-
-    }
-
-
+  if (loading) {
     return (
-        <Dashboard
-            session={session}
-        />
+      <div className="min-h-screen bg-slate-950 flex items-center justify-center">
+        <div className="text-center">
+          <div className="h-8 w-8 border-2 border-slate-600 border-t-white rounded-full animate-spin mx-auto mb-4" />
+          <p className="text-slate-400">Loading IntelliDocs...</p>
+        </div>
+      </div>
     );
-}
+  }
 
+  return session ? <Dashboard session={session} /> : <Auth />;
+}
 
 export default App;
