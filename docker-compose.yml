@@ -1,0 +1,41 @@
+services:
+
+  backend:
+    build:
+      context: ./backend
+    container_name: intellidocs-backend
+
+    ports:
+      - "8000:8000"
+
+    env_file:
+      - .env
+
+    environment:
+      INTELLIDOCS_DATA_ROOT: /app
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+      OLLAMA_MODEL: llama3.2:latest
+
+    volumes:
+      - ./data/uploads:/app/data/uploads
+      - ./chroma_db:/app/chroma_db
+
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_SUPABASE_URL: ${VITE_SUPABASE_URL}
+        VITE_SUPABASE_PUBLISHABLE_KEY: ${VITE_SUPABASE_PUBLISHABLE_KEY}
+        VITE_API_URL: ${VITE_API_URL}
+
+    container_name: intellidocs-frontend
+
+    ports:
+      - "5173:80"
+
+    depends_on:
+      - backend

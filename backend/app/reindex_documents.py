@@ -9,9 +9,15 @@ from app.vector_store import (
     add_document_chunks,
     reset_collection,
 )
+import os
 
+BASE_DIR = Path(
+    os.getenv(
+        "INTELLIDOCS_DATA_ROOT",
+        Path(__file__).resolve().parents[2]
+    )
+)
 
-BASE_DIR = Path(__file__).resolve().parents[2]
 UPLOAD_DIR = BASE_DIR / "data" / "uploads"
 
 

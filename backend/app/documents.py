@@ -14,7 +14,7 @@ from app.vector_store import (
     delete_document_chunks,
     search_similar_chunks,
 )
-
+import os
 
 router = APIRouter(
     prefix="/documents",
@@ -22,9 +22,14 @@ router = APIRouter(
 )
 
 
-BASE_DIR = Path(__file__).resolve().parents[2]
-UPLOAD_DIR = BASE_DIR / "data" / "uploads"
+BASE_DIR = Path(
+    os.getenv(
+        "INTELLIDOCS_DATA_ROOT",
+        Path(__file__).resolve().parents[2]
+    )
+)
 
+UPLOAD_DIR = BASE_DIR / "data" / "uploads"
 
 def get_database():
     db = SessionLocal()

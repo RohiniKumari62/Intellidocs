@@ -1,17 +1,20 @@
+import os
 from pathlib import Path
 
 import chromadb
 
+BASE_DIR = Path(
+    os.getenv(
+        "INTELLIDOCS_DATA_ROOT",
+        Path(__file__).resolve().parents[2]
+    )
+)
 
-BASE_DIR = Path(__file__).resolve().parents[2]
 CHROMA_DIR = BASE_DIR / "chroma_db"
 
 COLLECTION_NAME = "intellidocs_documents"
 
-
-client = chromadb.PersistentClient(
-    path=str(CHROMA_DIR)
-)
+client = chromadb.PersistentClient(path=str(CHROMA_DIR))
 
 
 def get_collection():
