@@ -1,5 +1,3 @@
-from pathlib import Path
-
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
@@ -9,36 +7,37 @@ from app.database import SessionLocal
 from app.embeddings import generate_embeddings
 from app.extract import extract_text
 from app.models import Document
+from app.paths import UPLOAD_DIR
 from app.vector_store import (
     add_document_chunks,
     delete_document_chunks,
     search_similar_chunks,
 )
-import os
+
 
 router = APIRouter(
     prefix="/documents",
-    tags=["Documents"],
+    tags=["Documents"]
 )
 
 
-BASE_DIR = Path(
-    os.getenv(
-        "INTELLIDOCS_DATA_ROOT",
-        Path(__file__).resolve().parents[2]
-    )
-)
-
-UPLOAD_DIR = BASE_DIR / "data" / "uploads"
+# ============================================================
+# Database dependency
+# ============================================================
 
 def get_database():
     db = SessionLocal()
 
     try:
         yield db
+
     finally:
         db.close()
 
+
+# ============================================================
+# Helper: get document owned by current user
+# ============================================================
 
 def get_owned_document(
     filename: str,
@@ -51,7 +50,7 @@ def get_owned_document(
         db.query(Document)
         .filter(
             Document.stored_filename == filename,
-            Document.user_id == user_id,
+            Document.user_id == user_id
         )
         .first()
     )
@@ -59,7 +58,7 @@ def get_owned_document(
     if not document:
         raise HTTPException(
             status_code=404,
-            detail="Document not found",
+            detail="Document not found"
         )
 
     return document
@@ -67,7 +66,7 @@ def get_owned_document(
 
 # ============================================================
 # GET /
-# List documents belonging to the logged-in user
+# List documents belonging to logged-in user
 # ============================================================
 
 @router.get("/")
@@ -106,7 +105,7 @@ def list_documents(
 
 # ============================================================
 # GET /me
-# Return information about the logged-in user
+# Return logged-in user information
 # ============================================================
 
 @router.get("/me")
@@ -121,19 +120,19 @@ def get_current_user_info(
 
 # ============================================================
 # GET /search
-# Search only the logged-in user's indexed documents
+# Search only logged-in user's indexed documents
 # ============================================================
 
 @router.get("/search")
 def search_documents(
     query: str = Query(
         ...,
-        min_length=1,
+        min_length=1
     ),
     top_k: int = Query(
         3,
         ge=1,
-        le=10,
+        le=10
     ),
     current_user=Depends(get_current_user),
 ):
@@ -142,20 +141,29 @@ def search_documents(
     if not query:
         raise HTTPException(
             status_code=400,
-            detail="Query cannot be empty",
+            detail="Query cannot be empty"
         )
 
     user_id = str(current_user.id)
 
     try:
+
+        # --------------------------------------------------------
+        # Generate query embedding
+        # --------------------------------------------------------
+
         query_embedding = generate_embeddings(
             [query]
         )[0]
 
+        # --------------------------------------------------------
+        # Search only this user's ChromaDB chunks
+        # --------------------------------------------------------
+
         results = search_similar_chunks(
             query_embedding=query_embedding,
             user_id=user_id,
-            top_k=top_k,
+            top_k=top_k
         )
 
         return {
@@ -165,6 +173,7 @@ def search_documents(
         }
 
     except Exception as error:
+
         print(
             "Document search error: "
             f"{type(error).__name__}: {error}"
@@ -172,13 +181,13 @@ def search_documents(
 
         raise HTTPException(
             status_code=500,
-            detail="Failed to search documents",
+            detail="Failed to search documents"
         )
 
 
 # ============================================================
 # GET /{filename}/extract
-# Extract text from a user's own document
+# Extract text from user's own document
 # ============================================================
 
 @router.get("/{filename}/extract")
@@ -192,7 +201,7 @@ def extract_document(
     document = get_owned_document(
         filename=filename,
         user_id=user_id,
-        db=db,
+        db=db
     )
 
     file_path = UPLOAD_DIR / document.stored_filename
@@ -200,19 +209,22 @@ def extract_document(
     if not file_path.exists():
         raise HTTPException(
             status_code=404,
-            detail="Document file not found",
+            detail="Document file not found"
         )
 
     try:
+
         pages = extract_text(file_path)
 
     except ValueError as error:
+
         raise HTTPException(
             status_code=400,
-            detail=str(error),
+            detail=str(error)
         )
 
     except Exception as error:
+
         print(
             "Document extraction error: "
             f"{type(error).__name__}: {error}"
@@ -220,7 +232,7 @@ def extract_document(
 
         raise HTTPException(
             status_code=500,
-            detail="Failed to extract document text",
+            detail="Failed to extract document text"
         )
 
     return {
@@ -234,7 +246,7 @@ def extract_document(
 
 # ============================================================
 # GET /{filename}/chunks
-# Create chunks from a user's own document
+# Create chunks from user's own document
 # ============================================================
 
 @router.get("/{filename}/chunks")
@@ -248,7 +260,7 @@ def chunk_document(
     document = get_owned_document(
         filename=filename,
         user_id=user_id,
-        db=db,
+        db=db
     )
 
     file_path = UPLOAD_DIR / document.stored_filename
@@ -256,24 +268,35 @@ def chunk_document(
     if not file_path.exists():
         raise HTTPException(
             status_code=404,
-            detail="Document file not found",
+            detail="Document file not found"
         )
 
     try:
+
+        # --------------------------------------------------------
+        # Extract text
+        # --------------------------------------------------------
+
         pages = extract_text(file_path)
+
+        # --------------------------------------------------------
+        # Create chunks
+        # --------------------------------------------------------
 
         chunks = create_text_chunks(
             pages=pages,
-            filename=document.original_filename,
+            filename=document.original_filename
         )
 
     except ValueError as error:
+
         raise HTTPException(
             status_code=400,
-            detail=str(error),
+            detail=str(error)
         )
 
     except Exception as error:
+
         print(
             "Document chunking error: "
             f"{type(error).__name__}: {error}"
@@ -281,7 +304,7 @@ def chunk_document(
 
         raise HTTPException(
             status_code=500,
-            detail="Failed to create document chunks",
+            detail="Failed to create document chunks"
         )
 
     return {
@@ -296,7 +319,7 @@ def chunk_document(
 
 # ============================================================
 # POST /{filename}/index
-# Extract → Chunk → Embed → Store in ChromaDB
+# Manually re-index an existing document
 # ============================================================
 
 @router.post("/{filename}/index")
@@ -310,7 +333,7 @@ def index_document(
     document = get_owned_document(
         filename=filename,
         user_id=user_id,
-        db=db,
+        db=db
     )
 
     file_path = UPLOAD_DIR / document.stored_filename
@@ -318,62 +341,73 @@ def index_document(
     if not file_path.exists():
         raise HTTPException(
             status_code=404,
-            detail="Document file not found",
+            detail="Document file not found"
         )
 
     try:
-        # ----------------------------------------------------
+
+        # ========================================================
         # 1. Extract text
-        # ----------------------------------------------------
+        # ========================================================
 
         pages = extract_text(file_path)
 
-        # ----------------------------------------------------
+        if not pages:
+            raise HTTPException(
+                status_code=400,
+                detail="No text could be extracted from the document"
+            )
+
+        # ========================================================
         # 2. Create chunks
-        # ----------------------------------------------------
+        # ========================================================
 
         chunks = create_text_chunks(
             pages=pages,
-            filename=document.original_filename,
+            filename=document.original_filename
         )
 
         if not chunks:
             raise HTTPException(
                 status_code=400,
-                detail="No text could be extracted from the document",
+                detail="No text chunks could be created from the document"
             )
 
-        # ----------------------------------------------------
+        # ========================================================
         # 3. Generate embeddings
-        # ----------------------------------------------------
+        # ========================================================
 
         texts = [
             chunk["text"]
             for chunk in chunks
         ]
 
-        embeddings = generate_embeddings(
-            texts
-        )
+        embeddings = generate_embeddings(texts)
 
         if not embeddings:
             raise HTTPException(
                 status_code=500,
-                detail="Failed to generate document embeddings",
+                detail="Failed to generate document embeddings"
             )
 
-        # ----------------------------------------------------
-        # 4. Remove previous chunks for this document
-        # ----------------------------------------------------
+        if len(embeddings) != len(chunks):
+            raise HTTPException(
+                status_code=500,
+                detail="Number of embeddings does not match number of chunks"
+            )
+
+        # ========================================================
+        # 4. Delete previous ChromaDB chunks
+        # ========================================================
 
         delete_document_chunks(
             user_id=user_id,
-            document_id=document.id,
+            document_id=document.id
         )
 
-        # ----------------------------------------------------
-        # 5. Store chunks + embeddings in ChromaDB
-        # ----------------------------------------------------
+        # ========================================================
+        # 5. Add fresh chunks to ChromaDB
+        # ========================================================
 
         chunks_added = add_document_chunks(
             chunks=chunks,
@@ -381,13 +415,32 @@ def index_document(
             user_id=user_id,
             document_id=document.id,
             original_filename=document.original_filename,
-            stored_filename=document.stored_filename,
+            stored_filename=document.stored_filename
         )
+
+        if chunks_added != len(chunks):
+            raise HTTPException(
+                status_code=500,
+                detail="Not all document chunks were indexed"
+            )
 
     except HTTPException:
         raise
 
+    except ValueError as error:
+
+        print(
+            "Document indexing validation error: "
+            f"{type(error).__name__}: {error}"
+        )
+
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+
     except Exception as error:
+
         print(
             "Document indexing error: "
             f"{type(error).__name__}: {error}"
@@ -395,7 +448,7 @@ def index_document(
 
         raise HTTPException(
             status_code=500,
-            detail="Failed to index document",
+            detail="Failed to index document"
         )
 
     return {

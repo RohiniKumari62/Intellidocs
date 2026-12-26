@@ -1,20 +1,14 @@
-import os
-from pathlib import Path
-
 import chromadb
 
-BASE_DIR = Path(
-    os.getenv(
-        "INTELLIDOCS_DATA_ROOT",
-        Path(__file__).resolve().parents[2]
-    )
-)
+from app.paths import CHROMA_DIR
 
-CHROMA_DIR = BASE_DIR / "chroma_db"
 
 COLLECTION_NAME = "intellidocs_documents"
 
-client = chromadb.PersistentClient(path=str(CHROMA_DIR))
+
+client = chromadb.PersistentClient(
+    path=str(CHROMA_DIR)
+)
 
 
 def get_collection():
@@ -38,6 +32,7 @@ def add_document_chunks(
     metadatas = []
 
     for chunk, embedding in zip(chunks, embeddings):
+
         chunk_id = chunk["chunk_id"]
 
         record_id = (
@@ -127,9 +122,11 @@ def reset_collection():
         client.delete_collection(
             name=COLLECTION_NAME
         )
+
         print(
             f"Deleted ChromaDB collection: {COLLECTION_NAME}"
         )
+
     except Exception:
         print(
             f"Collection '{COLLECTION_NAME}' did not exist."
