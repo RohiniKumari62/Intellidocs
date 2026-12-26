@@ -1,34 +1,21 @@
-from langchain_huggingface import HuggingFaceEmbeddings
+"""Sentence embeddings with all-MiniLM-L6-v2, run by ONNX Runtime.
+
+This is the same model the first version loaded through PyTorch, without PyTorch's
+size, and it is loaded once instead of on every request.
+"""
+import threading
+
+from chromadb.utils.embedding_functions import ONNXMiniLM_L6_V2
+
+_model = None
+_lock = threading.Lock()
 
 
-MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
-
-
-def get_embedding_model():
-    """
-    Load the Hugging Face embedding model.
-    """
-
-    return HuggingFaceEmbeddings(
-        model_name=MODEL_NAME,
-        model_kwargs={
-            "device": "cpu"
-        },
-        encode_kwargs={
-            "normalize_embeddings": True
-        }
-    )
-
-
-def generate_embeddings(
-    texts: list[str]
-) -> list[list[float]]:
-    """
-    Convert a list of text chunks into numerical vectors.
-    """
-
-    embedding_model = get_embedding_model()
-
-    embeddings = embedding_model.embed_documents(texts)
-
-    return embeddings
+def embed(texts: list[str]) -> list[list[float]]:
+    global _model
+    with _lock:
+        _model = _model or ONNXMiniLM_L6_V2(preferred_providers=["CPUExecutionProvider"])
+        vectors = []
+        for start in range(0, len(texts), 4):  # small batches keep memory low
+            vectors += [v.tolist() for v in _model(texts[start:start + 4])]
+        return vectors

@@ -1,41 +1,12 @@
-# Python
-__pycache__/
-*.py[cod]
-*.pyo
-
-# Virtual environment
-backend/venv/
-
-# Environment variables
 .env
 .env.*
-
-# ChromaDB
-chroma_db/
-
-# Data
+!.env.example
 data/
-
-# Node
-frontend/node_modules/
-frontend/dist/
-
-# IDE
-.idea/
-.vscode/
-
-# OS
-.DS_Store
-Thumbs.db
-
-# Local AI/editor configuration
-.agents/
-.claude/
-.cursor/
-.devin/
-
-# Node.js artifacts outside frontend
+__pycache__/
+*.pyc
+.venv/
+venv/
 node_modules/
-package-lock.json
-package.json
-prisma.config.ts
+dist/
+.pytest_cache/
+.DS_Store

@@ -1,39 +1,44 @@
-import os
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
-from dotenv import load_dotenv
-from sqlalchemy import create_engine
-from sqlalchemy.orm import declarative_base, sessionmaker
+from app.config import settings
 
-
-load_dotenv(override=True)
-
-
-DATABASE_URL = os.getenv("DATABASE_URL")
-
-if not DATABASE_URL:
-    raise ValueError("DATABASE_URL is not set in the environment")
-
-
+is_postgres = settings.sqlalchemy_url.startswith("postgresql")
 engine = create_engine(
-    DATABASE_URL,
-    pool_pre_ping=True
+    settings.sqlalchemy_url,
+    pool_pre_ping=True,
+    # Supabase's connection pooler can't reuse prepared statements.
+    connect_args={"prepare_threshold": None} if is_postgres else {"check_same_thread": False, "timeout": 15},
 )
+SessionLocal = sessionmaker(engine, expire_on_commit=False)
 
 
-SessionLocal = sessionmaker(
-    autocommit=False,
-    autoflush=False,
-    bind=engine
-)
-
-
-Base = declarative_base()
+class Base(DeclarativeBase):
+    pass
 
 
 def get_db():
-    db = SessionLocal()
-
-    try:
+    with SessionLocal() as db:
         yield db
-    finally:
-        db.close()
+
+
+def prepare_database() -> None:
+    """Create missing tables and columns. Runs at every start, so a new setup needs no manual step."""
+    from app import models  # noqa: F401  (registers the tables)
+
+    Base.metadata.create_all(engine)
+    if not is_postgres:
+        return
+    with engine.begin() as connection:
+        # Upgrade a "documents" table made by the first version of IntelliDocs.
+        for column in (
+            "status VARCHAR(20) NOT NULL DEFAULT 'ready'",
+            "error VARCHAR(300)",
+            "page_count INTEGER NOT NULL DEFAULT 0",
+            "chunk_count INTEGER NOT NULL DEFAULT 0",
+        ):
+            connection.execute(text(f"ALTER TABLE documents ADD COLUMN IF NOT EXISTS {column}"))
+        # Supabase publishes these tables through its own API. Row Level Security with no
+        # policy blocks that route, leaving this backend as the only way in.
+        for table in Base.metadata.tables:
+            connection.execute(text(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY"))

@@ -1,139 +1,46 @@
 import chromadb
+from chromadb.config import Settings as ChromaSettings
 
-from app.paths import CHROMA_DIR
+from app.config import CHROMA_DIR
 
-
-COLLECTION_NAME = "intellidocs_documents"
-
-
-client = chromadb.PersistentClient(
-    path=str(CHROMA_DIR)
+_client = chromadb.PersistentClient(path=str(CHROMA_DIR), settings=ChromaSettings(anonymized_telemetry=False))
+_collection = _client.get_or_create_collection(
+    "intellidocs_passages", metadata={"hnsw:space": "cosine"}, embedding_function=None
 )
 
 
-def get_collection():
-    return client.get_or_create_collection(
-        name=COLLECTION_NAME
-    )
-
-
-def add_document_chunks(
-    chunks: list[dict],
-    embeddings: list[list[float]],
-    user_id: str,
-    document_id: int,
-    original_filename: str,
-    stored_filename: str,
-):
-    collection = get_collection()
-
-    ids = []
-    documents = []
-    metadatas = []
-
-    for chunk, embedding in zip(chunks, embeddings):
-
-        chunk_id = chunk["chunk_id"]
-
-        record_id = (
-            f"{user_id}:{document_id}:{chunk_id}"
+def add(user_id: str, document_id: int, filename: str, chunks: list[dict], vectors: list[list[float]]) -> None:
+    for start in range(0, len(chunks), 1000):
+        part = chunks[start:start + 1000]
+        _collection.upsert(
+            ids=[f"{document_id}:{c['index']}" for c in part],
+            embeddings=vectors[start:start + 1000],
+            documents=[c["text"] for c in part],
+            metadatas=[
+                {"user_id": user_id, "document_id": document_id, "filename": filename, "page": c["page"] or 0}
+                for c in part
+            ],
         )
 
-        metadata = {
-            "user_id": user_id,
-            "document_id": document_id,
-            "source": original_filename,
-            "stored_filename": stored_filename,
-            "chunk_id": chunk_id,
+
+def remove(document_id: int) -> None:
+    _collection.delete(where={"document_id": document_id})
+
+
+def search(user_id: str, vector: list[float], limit: int, document_ids: list[int] | None = None) -> list[dict]:
+    """Closest passages, only ever from this user's documents."""
+    where: dict = {"user_id": user_id}
+    if document_ids:
+        where = {"$and": [where, {"document_id": {"$in": document_ids}}]}
+    found = _collection.query(
+        query_embeddings=[vector], n_results=limit, where=where, include=["documents", "metadatas", "distances"]
+    )
+    return [
+        {
+            "id": passage_id, "text": text, "document_id": meta["document_id"], "filename": meta["filename"],
+            "page": meta["page"] or None, "score": 1 - distance,
         }
-
-        page_number = chunk.get("page_number")
-
-        if page_number is not None:
-            metadata["page_number"] = page_number
-
-        ids.append(record_id)
-        documents.append(chunk["text"])
-        metadatas.append(metadata)
-
-    if not ids:
-        return 0
-
-    collection.upsert(
-        ids=ids,
-        embeddings=embeddings,
-        documents=documents,
-        metadatas=metadatas,
-    )
-
-    return len(ids)
-
-
-def delete_document_chunks(
-    user_id: str,
-    document_id: int,
-):
-    collection = get_collection()
-
-    collection.delete(
-        where={
-            "$and": [
-                {"user_id": user_id},
-                {"document_id": document_id},
-            ]
-        }
-    )
-
-
-def search_similar_chunks(
-    query_embedding: list[float],
-    user_id: str,
-    top_k: int = 3,
-):
-    collection = get_collection()
-
-    total_records = collection.count()
-
-    if total_records == 0:
-        return {
-            "documents": [[]],
-            "metadatas": [[]],
-            "distances": [[]],
-        }
-
-    results = collection.query(
-        query_embeddings=[query_embedding],
-        n_results=min(top_k, total_records),
-        where={
-            "user_id": user_id
-        },
-        include=[
-            "documents",
-            "metadatas",
-            "distances",
-        ],
-    )
-
-    return results
-
-
-def reset_collection():
-    try:
-        client.delete_collection(
-            name=COLLECTION_NAME
+        for passage_id, text, meta, distance in zip(
+            found["ids"][0], found["documents"][0], found["metadatas"][0], found["distances"][0]
         )
-
-        print(
-            f"Deleted ChromaDB collection: {COLLECTION_NAME}"
-        )
-
-    except Exception:
-        print(
-            f"Collection '{COLLECTION_NAME}' did not exist."
-        )
-
-    get_collection()
-
-    print(
-        f"Created fresh ChromaDB collection: {COLLECTION_NAME}"
-    )
+    ]

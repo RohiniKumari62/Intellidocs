@@ -1,118 +1,73 @@
+"""Turn an uploaded file into pages of plain text."""
 from pathlib import Path
 
-from docx import Document
+from docx import Document as open_docx
+from docx.table import Table
 from pypdf import PdfReader
 
-
-def clean_text(text: str) -> str:
-    """
-    Clean extracted text by removing
-    unnecessary blank lines and spaces.
-    """
-
-    lines = []
-
-    for line in text.splitlines():
-        line = line.strip()
-
-        if line:
-            lines.append(line)
-
-    return "\n".join(lines)
+MAX_PAGES = 500
 
 
-def extract_from_pdf(file_path: Path) -> list[dict]:
-    """
-    Extract text from each PDF page.
-    """
+class UnreadableFile(ValueError):
+    """The message is shown to the person who uploaded the file."""
 
-    reader = PdfReader(str(file_path))
 
-    pages = []
+def clean(text: str) -> str:
+    lines = (" ".join(line.split()) for line in text.replace("\x00", "").splitlines())
+    return "\n".join(line for line in lines if line)
 
-    for page_number, page in enumerate(reader.pages, start=1):
-        text = page.extract_text() or ""
 
-        text = clean_text(text)
+def _pdf(path: Path) -> list[dict]:
+    try:
+        reader = PdfReader(str(path))
+        if reader.is_encrypted and not reader.decrypt(""):
+            raise UnreadableFile("This PDF is password protected. Remove the password, then upload it again.")
+        if len(reader.pages) > MAX_PAGES:
+            raise UnreadableFile(f"This PDF has more than {MAX_PAGES} pages. Split it into smaller files.")
+        return [{"page": n, "text": clean(page.extract_text() or "")} for n, page in enumerate(reader.pages, 1)]
+    except UnreadableFile:
+        raise
+    except Exception as error:
+        raise UnreadableFile("This PDF is damaged and can't be opened.") from error
 
-        if text:
-            pages.append(
-                {
-                    "page_number": page_number,
-                    "text": text
-                }
-            )
 
+def _table_text(table: Table) -> str:
+    rows = []
+    for row in table.rows:
+        cells = []
+        for cell in row.cells:
+            text = " ".join(cell.text.split())
+            if text and (not cells or cells[-1] != text):  # merged cells repeat their text
+                cells.append(text)
+        rows.append(" | ".join(cells))
+    return "\n".join(rows)
+
+
+def _docx(path: Path) -> list[dict]:
+    try:
+        document = open_docx(str(path))
+        parts = [_table_text(b) if isinstance(b, Table) else b.text for b in document.iter_inner_content()]
+    except Exception as error:
+        raise UnreadableFile("This Word file is damaged and can't be opened.") from error
+    return [{"page": None, "text": clean("\n".join(parts))}]
+
+
+def _txt(path: Path) -> list[dict]:
+    raw = path.read_bytes()
+    encodings = ["utf-16"] if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else ["utf-8-sig", "cp1252"]
+    for encoding in encodings:
+        try:
+            return [{"page": None, "text": clean(raw.decode(encoding))}]
+        except UnicodeDecodeError:
+            continue
+    return [{"page": None, "text": clean(raw.decode("utf-8", errors="ignore"))}]
+
+
+READERS = {".pdf": _pdf, ".docx": _docx, ".txt": _txt}
+
+
+def extract_text(path: Path) -> list[dict]:
+    pages = [p for p in READERS[path.suffix.lower()](path) if p["text"]]
+    if not pages:
+        raise UnreadableFile("No text found. If this is a scan or a photo, convert it to searchable text first.")
     return pages
-
-
-def extract_from_docx(file_path: Path) -> list[dict]:
-    """
-    Extract text from a DOCX document.
-    """
-
-    document = Document(str(file_path))
-
-    paragraphs = []
-
-    for paragraph in document.paragraphs:
-        text = paragraph.text.strip()
-
-        if text:
-            paragraphs.append(text)
-
-    text = clean_text("\n".join(paragraphs))
-
-    if not text:
-        return []
-
-    return [
-        {
-            "page_number": None,
-            "text": text
-        }
-    ]
-
-
-def extract_from_txt(file_path: Path) -> list[dict]:
-    """
-    Extract text from a TXT document.
-    """
-
-    text = file_path.read_text(
-        encoding="utf-8",
-        errors="ignore"
-    )
-
-    text = clean_text(text)
-
-    if not text:
-        return []
-
-    return [
-        {
-            "page_number": None,
-            "text": text
-        }
-    ]
-
-
-def extract_text(file_path: Path) -> list[dict]:
-    """
-    Detect file type and extract its text.
-    """
-
-    extension = file_path.suffix.lower()
-
-    if extension == ".pdf":
-        return extract_from_pdf(file_path)
-
-    if extension == ".docx":
-        return extract_from_docx(file_path)
-
-    if extension == ".txt":
-        return extract_from_txt(file_path)
-
-    raise ValueError(
-        f"Unsupported file type: {extension}"
-    )
